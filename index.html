@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>向光性模擬｜生長素運輸與幼苗彎曲</title>
+<meta name="description" content="模擬生長素在莖尖產生、側向運輸至背光面並造成差異伸長的向光性（Cholodny–Went 假說簡化模型），含向地性對抗與運輸抑制劑。">
+<style>
+:root{--bg:#0f1611;--panel:#172219;--panel2:#1e2e21;--ink:#e9f2e7;--muted:#a3bda6;--accent:#ffd166;--accent2:#7bc96f;--line:#2c4230;--bad:#ff9a7a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI","Noto Sans TC","PingFang TC",sans-serif;line-height:1.55}
+header,main,footer{max-width:1060px;margin:0 auto;padding:0 14px}
+header{padding-top:22px}
+h1{font-size:1.55rem;margin:.1em 0 .25em}
+h2{font-size:1.08rem;margin:1.1em 0 .45em;color:var(--accent)}
+.sub{color:var(--muted);margin:.2em 0 .6em}
+.warn{background:#26200f;border:1px solid #6b5a20;border-radius:10px;padding:9px 12px;font-size:.92rem}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin:14px 0}
+.stage{display:grid;grid-template-columns:1fr;gap:12px}
+@media(min-width:820px){.stage{grid-template-columns:3fr 2fr}}
+canvas{display:block;width:100%;border-radius:10px;background:#0a120c}
+#scene{height:430px;touch-action:none;cursor:grab}
+#chart{height:210px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px;margin-top:10px}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.stat b{display:block;font-size:1.18rem;color:var(--accent2)}
+.stat span{font-size:.8rem;color:var(--muted)}
+.controls{display:grid;grid-template-columns:1fr;gap:12px}
+@media(min-width:760px){.controls{grid-template-columns:1fr 1fr}}
+label.slider{display:block;font-size:.92rem;margin:8px 0}
+label.slider output{float:right;color:var(--accent);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--accent);height:28px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+button,select{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:9px 13px;font-size:.95rem;cursor:pointer;min-height:42px}
+button:hover,button:focus-visible{border-color:var(--accent)}
+button[aria-pressed=true]{outline:2px solid var(--accent2)}
+label.check{display:flex;gap:9px;align-items:flex-start;margin:10px 0;font-size:.95rem;cursor:pointer}
+label.check input{width:20px;height:20px;accent-color:var(--accent);flex:none;margin-top:2px}
+small{color:var(--muted)}
+code{background:#0a120c;padding:1px 6px;border-radius:5px;font-size:.9em}
+ul{padding-left:1.25em}
+footer{color:var(--muted);font-size:.86rem;padding:18px 14px 34px}
+.log{font-size:.9rem;color:var(--muted);min-height:1.4em}
+.log b{color:var(--accent)}
+.legendbar{height:12px;border-radius:6px;background:linear-gradient(90deg,#2e5d33,#7bc96f,#ffd166,#ff7a4d);margin:6px 0 2px}
+</style>
+</head>
+<body>
+<header>
+<h1>🌱 向光性模擬</h1>
+<p class="sub">幼苗莖尖產生<strong>生長素（auxin）</strong>；單側光使生長素側向運輸到<strong>背光面</strong>，背光面伸長較快，莖便朝光彎曲——這是 <strong>Cholodny–Went 假說</strong>的核心。重力（向地性）則把生長素拉向下方一側，與向光性互相拉鋸。</p>
+<p class="warn">⚠️ <strong>簡化模型。</strong>真實機制涉及光受體 phototropin、PIN 蛋白極性再分布、平衡石（statolith）沉降等分子細節；本頁以分段莖 + 左右兩欄生長素濃度的現象學模型呈現，參數為教學示意值。</p>
+</header>
+<main>
+<section class="panel" aria-label="幼苗模擬">
+<div class="stage">
+<div>
+<canvas id="scene" aria-label="幼苗向光彎曲模擬畫面，可拖曳改變光源方向"></canvas>
+<small>👆 在畫面上拖曳（滑鼠／觸控）可移動光源方向。莖的顏色深淺代表該側生長素濃度（可關閉）。</small>
+<div class="legendbar" aria-hidden="true"></div>
+<small>生長素濃度：低 → 高</small>
+</div>
+<div>
+<canvas id="chart" aria-label="莖尖角度隨時間變化圖"></canvas>
+<div class="stats">
+<div class="stat"><b id="stTime">0.0</b><span>時間（小時）</span></div>
+<div class="stat"><b id="stTip">0.0°</b><span>莖尖角度（+ 向右）</span></div>
+<div class="stat"><b id="stHeight">–</b><span>莖長（相對單位）</span></div>
+<div class="stat"><b id="stAuxL">–</b><span>伸長區生長素（左）</span></div>
+<div class="stat"><b id="stAuxR">–</b><span>伸長區生長素（右）</span></div>
+<div class="stat"><b id="stLight">–</b><span>光源方向</span></div>
+</div>
+<p class="log" id="log" aria-live="polite"></p>
+</div>
+</div>
+</section>
+
+<section class="panel" aria-label="控制">
+<div class="controls">
+<div>
+<h2 style="margin-top:0">☀️ 環境</h2>
+<label class="slider">光源方向（0°=正上方，+ 向右） <output id="oAngle"></output>
+<input type="range" id="rngAngle" min="-80" max="80" value="50"></label>
+<label class="slider">光強度 <output id="oIntensity"></output>
+<input type="range" id="rngIntensity" min="0" max="100" value="100"></label>
+<label class="slider">重力 <output id="oGravity"></output>
+<input type="range" id="rngGravity" min="0" max="200" value="100"></label>
+<small>重力 0% 近似太空站微重力；200% 為 2g。光強度 0% 即黑暗。</small>
+</div>
+<div>
+<h2 style="margin-top:0">🧪 處理與播放</h2>
+<label class="check"><input type="checkbox" id="chkInhibitor">
+<span><strong>生長素運輸抑制劑</strong>（如 NPA）：阻斷極性與側向運輸，向光／向地彎曲應大幅減弱。</span></label>
+<label class="check"><input type="checkbox" id="chkAuxin" checked>
+<span>以顏色顯示莖兩側生長素濃度</span></label>
+<div class="btns">
+<button id="btnPlay" aria-pressed="true">⏸ 暫停</button>
+<button id="btnReset">↺ 重置幼苗</button>
+<label>縮時速度
+<select id="selSpeed">
+<option value="0.5">0.5 小時/秒</option>
+<option value="2" selected>2 小時/秒</option>
+<option value="8">8 小時/秒</option>
+<option value="24">24 小時/秒</option>
+</select></label>
+</div>
+</div>
+</div>
+<h2>🎬 情境預設</h2>
+<div class="btns" id="presets">
+<button data-preset="sideLight">單側光（右側 50°）</button>
+<button data-preset="dark">黑暗</button>
+<button data-preset="overhead">正上方光</button>
+<button data-preset="inhibitor">單側光 + 抑制劑</button>
+<button data-preset="zeroG">單側光 + 無重力</button>
+<button data-preset="toppled">傾倒 40° 後復原（黑暗）</button>
+</div>
+</section>
+
+<section class="panel" aria-label="模型說明">
+<h2 style="margin-top:0">📐 模型如何運作</h2>
+<ul>
+<li>莖切成 <strong>28 個節段</strong>，每段記錄左右兩側的生長素量、長度與相對彎曲角；莖尖角度為各段彎曲角的累加。</li>
+<li><strong>產生與極性運輸：</strong>莖尖持續產生生長素，沿莖向下（向基）運輸並逐漸衰減，基部為匯（sink）。</li>
+<li><strong>側向運輸（向光性）：</strong>莖尖附近的側向通量 ∝ 光強度 × sin(光源方向 − 莖尖方向)，把生長素由向光面搬到背光面——這是對 PIN 蛋白極性再分布的簡化。莖尖對準光源時 sin 項為零，側向運輸停止。</li>
+<li><strong>側向運輸（向地性）：</strong>莖傾斜時，通量 ∝ 重力 × sin(傾斜角)，把生長素搬到下方一側，使下方伸長較快、莖尖回到直立（負向地性）。</li>
+<li><strong>差異伸長：</strong>伸長區（莖尖下方數段）每側的伸長速率為生長素濃度的飽和函數 <code>g = g<sub>max</sub>·a/(K+a)</code>；左右伸長差除以莖寬即彎曲角速率。節段成熟後停止伸長，彎曲被「凍結」在莖身中。</li>
+<li><strong>抑制劑</strong>把極性與側向運輸速率降至 2%：生長素到不了伸長區、也無法形成左右梯度，彎曲幾乎消失，生長也變慢。</li>
+<li>平衡角度由向光與向地兩種側向通量互相抵消決定：無重力時莖尖可完全對準光源；重力越強，平衡角度越偏向直立。</li>
+</ul>
+<h2>🧾 簡化與限制（誠實標示）</h2>
+<ul>
+<li>未建模 phototropin 光受體的活化動力學、PIN3/PIN4/PIN7 的膜上再定位、平衡石沉降與 LAZY 蛋白訊號路徑——側向通量以現象學公式代替。</li>
+<li>生長素只分左右兩欄，未含組織層次（表皮／皮層／維管束）、合成回饋、結合態生長素與細胞分裂素等其他激素。</li>
+<li>參數（產生率、運輸速率、伸長反應）為教學示意值，未以特定物種（如阿拉伯芥、燕麥胚芽鞘）資料校準；時間與長度為相對單位。</li>
+<li>未含自發性擺動（circumnutation）、接觸刺激、溫度與水分效應；根的向地／向光反應不在本頁範圍。</li>
+</ul>
+</section>
+</main>
+<footer>
+<p><strong>免責聲明：</strong>本頁為非營利教育模擬，以簡化模型示意 Cholodny–Went 假說與植物向性運動的概念；參數為示意值，不代表任何特定物種的實測行為，亦非園藝或農業建議。</p>
+</footer>
+
+<script>
+"use strict";
+/* ================= model ================= */
+const N=28;
+const PARAMS={
+ prod:1.6,      /* auxin production at tip, per hour (split L/R) */
+ kPolar:1.1,    /* basipetal (downward) transport rate /h */
+ kLat:1.6,      /* phototropic lateral transport coefficient /h */
+ kGrav:0.5,     /* gravitropic lateral transport coefficient /h */
+ gMax:0.15,     /* max elongation rate per segment */
+ K:0.55,        /* half-saturation auxin for elongation */
+ width:0.16,    /* stem width (curvature lever) */
+ zone:11,       /* segments below tip involved in lateral transport / elongation */
+ decay:0.45,    /* auxin decay /h */
+ gain:0.06,     /* curvature gain (segment-scale geometry factor) */
+ inhibBlock:0.98 /* fraction of transport blocked at inhibitor=1 */
+};
+function createState(){
+ return {beta:Array(N).fill(0),len:Array(N).fill(0.32),
+         aL:Array(N).fill(0.4),aR:Array(N).fill(0.4),t:0};
+}
+function absAngles(s){
+ const th=[];let a=0;
+ for(let i=0;i<N;i++){a+=s.beta[i];th.push(a);}
+ return th;
+}
+function tipAngleDeg(s){return absAngles(s)[N-1]*180/Math.PI;}
+function stemLength(s){return s.len.reduce((a,b)=>a+b,0);}
+/* mean auxin in elongation zone (segments 2..zone below tip) */
+function elongationAuxin(s){
+ let l=0,r=0,c=0;
+ for(let d=2;d<=PARAMS.zone;d++){l+=s.aL[N-1-d];r+=s.aR[N-1-d];c++;}
+ return {left:l/c,right:r/c};
+}
+function segmentPositions(s){
+ const th=absAngles(s);const pts=[{x:0,y:0}];let x=0,y=0;
+ for(let i=0;i<N;i++){x+=s.len[i]*Math.sin(th[i]);y+=s.len[i]*Math.cos(th[i]);pts.push({x:x,y:y});}
+ return pts;
+}
+/* env: {lightAngle rad (source direction from vertical, +right), intensity 0..1,
+         gravity in g, inhibitor 0..1} */
+function stepModel(s,env,dt){
+ const P=PARAMS;
+ const th=absAngles(s),tip=th[N-1];
+ const transport=1-P.inhibBlock*env.inhibitor;
+ const dL=Array(N).fill(0),dR=Array(N).fill(0);
+ dL[N-1]+=P.prod/2;dR[N-1]+=P.prod/2;
+ for(let i=0;i<N;i++){
+  const cols=[[s.aL,dL],[s.aR,dR]];
+  for(let c=0;c<2;c++){
+   const a=cols[c][0],d=cols[c][1];
+   const flux=P.kPolar*transport*a[i];
+   d[i]-=flux;if(i>0)d[i-1]+=flux;
+   d[i]-=P.decay*a[i];
+  }
+ }
+ const sinInc=Math.sin(env.lightAngle-tip);
+ const sat=a=>a/(0.4+a);
+ for(let i=N-P.zone;i<N;i++){
+  const zoneW=(i-(N-P.zone)+1)/P.zone; /* stronger near tip */
+  /* phototropic: lit side -> shaded side. J>0 means R->L (light from right) */
+  const J=P.kLat*env.intensity*transport*zoneW*sinInc;
+  const flux=J*sat(J>0?s.aR[i]:s.aL[i]);
+  dR[i]-=flux;dL[i]+=flux;
+  /* gravitropic: toward lower side. Jg>0 means L->R (leaning right) */
+  const Jg=P.kGrav*env.gravity*transport*zoneW*Math.sin(th[i]);
+  const fluxg=Jg*sat(Jg>0?s.aL[i]:s.aR[i]);
+  dL[i]-=fluxg;dR[i]+=fluxg;
+ }
+ for(let i=0;i<N;i++){
+  s.aL[i]=Math.max(0,s.aL[i]+dL[i]*dt);
+  s.aR[i]=Math.max(0,s.aR[i]+dR[i]*dt);
+ }
+ const resp=a=>a/(P.K+a);
+ for(let i=0;i<N;i++){
+  const dft=N-1-i;
+  let zone=0;
+  if(dft>=1&&dft<=P.zone)zone=Math.pow(Math.sin(Math.PI*dft/(P.zone+1)),0.8);
+  zone*=Math.max(0,1-Math.max(0,s.len[i]-0.32)/1.1); /* maturation */
+  const gL=P.gMax*zone*resp(s.aL[i]),gR=P.gMax*zone*resp(s.aR[i]);
+  s.len[i]+=(gL+gR)/2*dt;
+  s.beta[i]+=(gL-gR)/P.width*dt*P.gain;
+ }
+ s.t+=dt;
+ return s;
+}
+function simulate(env,hours,init){
+ const s=init||createState();const dt=0.02;
+ const steps=Math.round(hours/dt);
+ for(let i=0;i<steps;i++)stepModel(s,env,dt);
+ return s;
+}
+const DEG=Math.PI/180;
+const PRESETS={
+ sideLight:{label:"單側光（右側 50°）",env:{lightAngle:50*DEG,intensity:1,gravity:1,inhibitor:0},tilt:0},
+ dark:{label:"黑暗",env:{lightAngle:50*DEG,intensity:0,gravity:1,inhibitor:0},tilt:0},
+ overhead:{label:"正上方光",env:{lightAngle:0,intensity:1,gravity:1,inhibitor:0},tilt:0},
+ inhibitor:{label:"單側光 + 抑制劑",env:{lightAngle:50*DEG,intensity:1,gravity:1,inhibitor:1},tilt:0},
+ zeroG:{label:"單側光 + 無重力",env:{lightAngle:50*DEG,intensity:1,gravity:0,inhibitor:0},tilt:0},
+ toppled:{label:"傾倒 40° 後復原（黑暗）",env:{lightAngle:50*DEG,intensity:0,gravity:1,inhibitor:0},tilt:40}
+};
+
+/* ================= state / UI ================= */
+const state={
+ plant:createState(),
+ env:{lightAngle:50*DEG,intensity:1,gravity:1,inhibitor:0},
+ playing:true,speed:2,showAuxin:true,history:[]
+};
+let sampleAcc=0;const SAMPLE_DT=0.1,HISTORY_MAX=721; /* 72 h */
+function recordSample(){
+ state.history.push({t:state.plant.t,tip:tipAngleDeg(state.plant)});
+ if(state.history.length>HISTORY_MAX)state.history.shift();
+}
+function advance(hours){
+ const dt=0.02;let remaining=hours;
+ while(remaining>1e-12){
+  const step=Math.min(dt,remaining);
+  stepModel(state.plant,state.env,step);
+  remaining-=step;sampleAcc+=step;
+  if(sampleAcc>=SAMPLE_DT-1e-9){sampleAcc=0;recordSample();}
+ }
+}
+function reset(presetName){
+ const p=PRESETS[presetName||"sideLight"];
+ if(!p)throw new Error("unknown preset: "+presetName);
+ state.plant=createState();
+ if(p.tilt)state.plant.beta[10]=p.tilt*DEG;
+ state.env=Object.assign({},p.env);
+ state.history=[];sampleAcc=0;recordSample();
+ syncControls();draw();updateStats();
+ log("情境：<b>"+p.label+"</b>。觀察莖尖角度與兩側生長素的變化。");
+}
+function applyPreset(name){reset(name);}
+
+const $=id=>document.getElementById(id);
+const scene=$("scene"),chart=$("chart");
+let ctx=null,cctx=null;
+try{ctx=scene.getContext("2d");}catch(e){ctx=null;}
+try{cctx=chart.getContext("2d");}catch(e){cctx=null;}
+function log(html){$("log").innerHTML=html;}
+function fitCanvas(c){
+ const dpr=window.devicePixelRatio||1;
+ const w=c.clientWidth||600,h=c.clientHeight||300;
+ if(c.width!==Math.round(w*dpr)||c.height!==Math.round(h*dpr)){c.width=Math.round(w*dpr);c.height=Math.round(h*dpr);}
+ return {w:w,h:h,dpr:dpr};
+}
+function auxinColor(a){
+ const t=Math.max(0,Math.min(1,a/0.85));
+ const stops=[[46,93,51],[123,201,111],[255,209,102],[255,122,77]];
+ const seg=Math.min(2,Math.floor(t*3)),f=t*3-seg;
+ const c=stops[seg].map((v,k)=>Math.round(v+(stops[seg+1][k]-v)*f));
+ return "rgb("+c[0]+","+c[1]+","+c[2]+")";
+}
+function draw(){if(ctx)drawScene();if(cctx)drawChart();}
+function drawScene(){
+ const {w,h,dpr}=fitCanvas(scene);
+ ctx.setTransform(dpr,0,0,dpr,0,0);
+ ctx.clearRect(0,0,w,h);
+ /* sky gradient + soil */
+ const sky=ctx.createLinearGradient(0,0,0,h);
+ sky.addColorStop(0,state.env.intensity>0.02?"#16283a":"#0a0f16");
+ sky.addColorStop(1,"#0a120c");
+ ctx.fillStyle=sky;ctx.fillRect(0,0,w,h);
+ const groundY=h-46;
+ ctx.fillStyle="#2b2118";ctx.fillRect(0,groundY,w,h-groundY);
+ ctx.fillStyle="#3d2f20";ctx.fillRect(0,groundY,w,5);
+ const baseX=w/2;
+ const pts=segmentPositions(state.plant);
+ const maxY=Math.max.apply(null,pts.map(p=>p.y).concat([6]));
+ const scale=Math.min((groundY-70)/maxY,44);
+ const X=p=>baseX+p.x*scale, Y=p=>groundY-p.y*scale;
+ /* light source + rays */
+ if(state.env.intensity>0.02){
+  const la=state.env.lightAngle;
+  const dist=Math.min(w,h)*0.62;
+  const tipPt=pts[N];
+  const sx=X(tipPt)+Math.sin(la)*dist, sy=Y(tipPt)-Math.cos(la)*dist;
+  ctx.strokeStyle="rgba(255,209,102,"+(0.16+0.3*state.env.intensity)+")";
+  ctx.lineWidth=2;
+  for(let k=-2;k<=2;k++){
+   const ox=Math.cos(la)*k*26,oy=Math.sin(la)*k*26;
+   ctx.beginPath();
+   ctx.moveTo(sx+ox,sy+oy);
+   ctx.lineTo(sx+ox-Math.sin(la)*dist*0.82,sy+oy+Math.cos(la)*dist*0.82);
+   ctx.stroke();
+  }
+  const glow=ctx.createRadialGradient(sx,sy,2,sx,sy,44);
+  glow.addColorStop(0,"rgba(255,230,150,"+(0.35+0.6*state.env.intensity)+")");
+  glow.addColorStop(1,"rgba(255,230,150,0)");
+  ctx.fillStyle=glow;ctx.beginPath();ctx.arc(sx,sy,44,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle="#ffd166";ctx.beginPath();ctx.arc(sx,sy,13,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle="#7a5a12";ctx.font="12px system-ui";ctx.textAlign="center";
+  ctx.fillText("光源",sx,sy-20);ctx.textAlign="left";
+ }else{
+  ctx.fillStyle="#9db0c3";ctx.font="14px system-ui";
+  ctx.fillText("🌑 黑暗",14,24);
+ }
+ /* roots */
+ ctx.strokeStyle="#8a7355";ctx.lineWidth=2;
+ for(let k=-2;k<=2;k++){
+  ctx.beginPath();ctx.moveTo(baseX,groundY+2);
+  ctx.quadraticCurveTo(baseX+k*14,groundY+16,baseX+k*26,groundY+34-Math.abs(k)*4);
+  ctx.stroke();
+ }
+ /* stem: two-sided ribbon colored by auxin */
+ const th=absAngles(state.plant);
+ for(let i=0;i<N;i++){
+  const p0=pts[i],p1=pts[i+1];
+  const halfW=(7.5*(1-i/N)+2.2)/2; /* px half-width, tapering */
+  const nx=Math.cos(th[i]),ny=Math.sin(th[i]); /* normal pointing right of axis */
+  const sides=[
+   {a:state.plant.aL[i],sign:-1},
+   {a:state.plant.aR[i],sign:1}
+  ];
+  sides.forEach(sd=>{
+   ctx.beginPath();
+   ctx.moveTo(X(p0),Y(p0));
+   ctx.lineTo(X(p0)+nx*halfW*sd.sign,Y(p0)+ny*halfW*sd.sign);
+   ctx.lineTo(X(p1)+nx*halfW*sd.sign,Y(p1)+ny*halfW*sd.sign);
+   ctx.lineTo(X(p1),Y(p1));
+   ctx.closePath();
+   ctx.fillStyle=state.showAuxin?auxinColor(sd.a):"#4d8a4f";
+   ctx.fill();
+  });
+ }
+ /* cotyledons / young leaves at tip */
+ const tipPt=pts[N],tipTh=th[N-1];
+ ctx.fillStyle="#7bc96f";
+ [-1,1].forEach(sd=>{
+  const ang=tipTh+sd*0.85;
+  const lx=X(tipPt)+Math.sin(ang)*30,ly=Y(tipPt)-Math.cos(ang)*30;
+  ctx.beginPath();
+  ctx.ellipse((X(tipPt)+lx)/2,(Y(tipPt)+ly)/2,17,7,Math.atan2(ly-Y(tipPt),lx-X(tipPt)),0,Math.PI*2);
+  ctx.fill();
+ });
+ /* vertical reference + gravity arrow */
+ ctx.strokeStyle="rgba(157,176,195,.45)";ctx.setLineDash([4,5]);ctx.lineWidth=1;
+ ctx.beginPath();ctx.moveTo(baseX,groundY);ctx.lineTo(baseX,26);ctx.stroke();ctx.setLineDash([]);
+ if(state.env.gravity>0.01){
+  ctx.strokeStyle="#9db0c3";ctx.fillStyle="#9db0c3";ctx.lineWidth=2;
+  const gy=34+26*Math.min(2,state.env.gravity);
+  ctx.beginPath();ctx.moveTo(w-30,26);ctx.lineTo(w-30,gy);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(w-36,gy-8);ctx.lineTo(w-24,gy-8);ctx.lineTo(w-30,gy+2);ctx.closePath();ctx.fill();
+  ctx.font="11px system-ui";ctx.fillText("g",w-24,32);
+ }
+}
+function drawChart(){
+ const {w,h,dpr}=fitCanvas(chart);
+ cctx.setTransform(dpr,0,0,dpr,0,0);
+ cctx.clearRect(0,0,w,h);
+ const padL=40,padR=10,padT=12,padB=24,W=w-padL-padR,H=h-padT-padB;
+ const yMax=90;
+ cctx.font="11px system-ui";
+ [-60,-30,0,30,60].forEach(v=>{
+  const y=padT+H/2-(v/yMax)*(H/2);
+  cctx.strokeStyle=v===0?"#3d5a42":"#22382a";
+  cctx.beginPath();cctx.moveTo(padL,y);cctx.lineTo(padL+W,y);cctx.stroke();
+  cctx.fillStyle="#a3bda6";cctx.fillText(v+"°",8,y+4);
+ });
+ const hist=state.history;
+ if(hist.length<2)return;
+ const tMax=Math.max(12,hist[hist.length-1].t),tMin=Math.max(0,tMax-72);
+ /* light direction reference */
+ if(state.env.intensity>0.02){
+  const la=state.env.lightAngle/DEG;
+  const y=padT+H/2-(la/yMax)*(H/2);
+  cctx.strokeStyle="rgba(255,209,102,.65)";cctx.setLineDash([5,4]);
+  cctx.beginPath();cctx.moveTo(padL,y);cctx.lineTo(padL+W,y);cctx.stroke();cctx.setLineDash([]);
+  cctx.fillStyle="#ffd166";cctx.fillText("光源方向",padL+6,y-5);
+ }
+ cctx.beginPath();
+ hist.forEach((pt,k)=>{
+  const x=padL+((pt.t-tMin)/(tMax-tMin))*W;
+  const y=padT+H/2-(Math.max(-yMax,Math.min(yMax,pt.tip))/yMax)*(H/2);
+  k===0?cctx.moveTo(x,y):cctx.lineTo(x,y);
+ });
+ cctx.strokeStyle="#7bc96f";cctx.lineWidth=2;cctx.stroke();cctx.lineWidth=1;
+ cctx.fillStyle="#a3bda6";
+ cctx.fillText("莖尖角度 vs 時間（小時）",padL+6,padT+4);
+ cctx.fillText(tMin.toFixed(0)+"h",padL,h-7);
+ const tt=tMax.toFixed(0)+"h";
+ cctx.fillText(tt,padL+W-cctx.measureText(tt).width,h-7);
+}
+function updateStats(){
+ const aux=elongationAuxin(state.plant);
+ $("stTime").textContent=state.plant.t.toFixed(1);
+ $("stTip").textContent=tipAngleDeg(state.plant).toFixed(1)+"°";
+ $("stHeight").textContent=stemLength(state.plant).toFixed(1);
+ $("stAuxL").textContent=aux.left.toFixed(2);
+ $("stAuxR").textContent=aux.right.toFixed(2);
+ $("stLight").textContent=state.env.intensity<=0.02?"黑暗":(state.env.lightAngle/DEG).toFixed(0)+"°";
+}
+
+/* controls */
+function syncControls(){
+ $("rngAngle").value=Math.round(state.env.lightAngle/DEG);
+ $("oAngle").textContent=$("rngAngle").value+"°";
+ $("rngIntensity").value=Math.round(state.env.intensity*100);
+ $("oIntensity").textContent=$("rngIntensity").value+"%";
+ $("rngGravity").value=Math.round(state.env.gravity*100);
+ $("oGravity").textContent=$("rngGravity").value+"%";
+ $("chkInhibitor").checked=state.env.inhibitor>0.5;
+}
+$("rngAngle").addEventListener("input",e=>{
+ state.env.lightAngle=Number(e.target.value)*DEG;
+ $("oAngle").textContent=e.target.value+"°";draw();updateStats();
+});
+$("rngIntensity").addEventListener("input",e=>{
+ state.env.intensity=Number(e.target.value)/100;
+ $("oIntensity").textContent=e.target.value+"%";draw();updateStats();
+});
+$("rngGravity").addEventListener("input",e=>{
+ state.env.gravity=Number(e.target.value)/100;
+ $("oGravity").textContent=e.target.value+"%";draw();
+});
+$("chkInhibitor").addEventListener("change",e=>{
+ state.env.inhibitor=e.target.checked?1:0;
+ log(e.target.checked?"🧪 已加入<b>運輸抑制劑</b>：生長素運輸被阻斷，彎曲應幾乎停止。":"已移除抑制劑，運輸恢復。");
+});
+$("chkAuxin").addEventListener("change",e=>{state.showAuxin=e.target.checked;draw();});
+$("btnPlay").addEventListener("click",()=>{
+ state.playing=!state.playing;
+ $("btnPlay").textContent=state.playing?"⏸ 暫停":"▶ 播放";
+ $("btnPlay").setAttribute("aria-pressed",String(state.playing));
+});
+$("btnReset").addEventListener("click",()=>reset("sideLight"));
+$("selSpeed").addEventListener("change",e=>{state.speed=Number(e.target.value);});
+document.querySelectorAll("[data-preset]").forEach(b=>
+ b.addEventListener("click",()=>applyPreset(b.dataset.preset)));
+window.addEventListener("resize",draw);
+
+/* drag on scene to move light source (mouse + touch via pointer events) */
+let dragging=false;
+function pointerAngle(e){
+ const r=scene.getBoundingClientRect();
+ const px=e.clientX-r.left,py=e.clientY-r.top;
+ const groundY=r.height-46,baseX=r.width/2;
+ const pts=segmentPositions(state.plant);
+ const maxY=Math.max.apply(null,pts.map(p=>p.y).concat([6]));
+ const scale=Math.min((groundY-70)/maxY,44);
+ const tipX=baseX+pts[N].x*scale,tipY=groundY-pts[N].y*scale;
+ let ang=Math.atan2(px-tipX,tipY-py)/DEG;
+ ang=Math.max(-80,Math.min(80,ang));
+ state.env.lightAngle=ang*DEG;
+ if(state.env.intensity<=0.02){state.env.intensity=1;}
+ syncControls();draw();updateStats();
+}
+scene.addEventListener("pointerdown",e=>{dragging=true;scene.setPointerCapture&&scene.setPointerCapture(e.pointerId);pointerAngle(e);});
+scene.addEventListener("pointermove",e=>{if(dragging)pointerAngle(e);});
+scene.addEventListener("pointerup",()=>{dragging=false;});
+scene.addEventListener("pointercancel",()=>{dragging=false;});
+
+/* main loop */
+let lastTs=null;
+function loop(ts){
+ if(typeof requestAnimationFrame!=="function")return;
+ requestAnimationFrame(loop);
+ if(lastTs==null){lastTs=ts;return;}
+ const dtReal=Math.min(0.1,(ts-lastTs)/1000);lastTs=ts;
+ if(state.playing){
+  advance(state.speed*dtReal);
+  draw();updateStats();
+ }
+}
+recordSample();syncControls();draw();updateStats();
+log("單側光由右上方照射：生長素正往<b>背光的左側</b>累積，莖尖將朝光彎曲。");
+if(typeof requestAnimationFrame==="function")requestAnimationFrame(loop);
+
+/* test hook */
+window.__app={
+ N,PARAMS,PRESETS,DEG,
+ createState,absAngles,tipAngleDeg,stemLength,elongationAuxin,segmentPositions,
+ stepModel,simulate,state,advance,reset,applyPreset,
+ tickOnce(hours){advance(hours==null?1:hours);draw();updateStats();
+  return {t:state.plant.t,tip:tipAngleDeg(state.plant),aux:elongationAuxin(state.plant)};}
+};
+</script>
+</body>
+</html>
