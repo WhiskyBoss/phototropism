@@ -1,6 +1,6 @@
 # 向光性模擬｜生長素運輸與幼苗彎曲
 
-🔗 https://kavalan-whisky.github.io/phototropism/
+🔗 https://whiskyboss.github.io/phototropism/
 
 模擬生長素在莖尖產生、側向運輸至背光面並造成差異伸長的向光性（Cholodny–Went 假說的簡化模型），含向地性對抗與運輸抑制劑。單一 `index.html`、無任何外部相依、繁體中文介面、手機優先。
 
